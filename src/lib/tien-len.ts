@@ -821,6 +821,42 @@ export function passTurn(room: RoomState, playerId: string, reason: "manual" | "
   );
 }
 
+export function normalizeRoomState(room: RoomState): RoomState {
+  const normalizedSettings: RoomSettings = {
+    ...DEFAULT_ROOM_SETTINGS,
+    ...(room.settings ?? {}),
+  };
+
+  const needsTurnTimer = room.status === "active" && Boolean(room.turnPlayerId) && (!room.turnStartedAt || !room.turnDeadlineAt);
+  const turnTimes = needsTurnTimer
+    ? {
+        turnStartedAt: new Date().toISOString(),
+        turnDeadlineAt: new Date(Date.now() + normalizedSettings.turnSeconds * 1000).toISOString(),
+      }
+    : {
+        turnStartedAt: room.turnStartedAt ?? null,
+        turnDeadlineAt: room.turnDeadlineAt ?? null,
+      };
+
+  return {
+    ...room,
+    passedPlayerIds: room.passedPlayerIds ?? [],
+    winnerOrder: room.winnerOrder ?? [],
+    previousWinnerPlayerId: room.previousWinnerPlayerId ?? null,
+    handNumber: room.handNumber ?? 0,
+    log: room.log ?? [],
+    settings: normalizedSettings,
+    lastEffect: room.lastEffect ?? null,
+    playedHistory: room.playedHistory ?? [],
+    players: (room.players ?? []).map((player) => ({
+      ...player,
+      hand: player.hand ?? [],
+      finishedAt: player.finishedAt ?? null,
+    })),
+    ...turnTimes,
+  };
+}
+
 export function resolveExpiredTurn(room: RoomState, now = Date.now()): RoomState {
   let nextRoom = room;
 

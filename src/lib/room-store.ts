@@ -1,6 +1,6 @@
 import { BlobNotFoundError, del, get, head, list, put } from "@vercel/blob";
 
-import { makeRoomSummary, resolveExpiredTurn, type RoomState, type RoomSummary } from "@/lib/tien-len";
+import { makeRoomSummary, normalizeRoomState, resolveExpiredTurn, type RoomState, type RoomSummary } from "@/lib/tien-len";
 
 const ROOM_PREFIX = "rooms/";
 const ROOM_EXPIRY_MS = {
@@ -63,12 +63,13 @@ export async function readRoom(code: string) {
 
   const json = await new Response(result.stream).text();
   const parsed = JSON.parse(json) as RoomState;
-  if (isExpiredRoom(parsed)) {
+  const hydrated = normalizeRoomState(parsed);
+  if (isExpiredRoom(hydrated)) {
     await deleteRoomPath(path);
     return null;
   }
 
-  const normalized = resolveExpiredTurn(parsed);
+  const normalized = resolveExpiredTurn(hydrated);
   if (JSON.stringify(normalized) !== JSON.stringify(parsed)) {
     return writeRoom(normalized);
   }
