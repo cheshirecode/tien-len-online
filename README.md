@@ -12,7 +12,7 @@ A 4-player multiplayer Tiến Lên Miền Nam web app built with Next.js and Typ
 - Bomb / chop support for 2s
 - Host setting to show or hide opponent card counts
 - Manually reorder your hand with drag-and-drop
-- Real card-face images for hand and table cards
+- Local vector-playing-cards artwork for hand and table cards
 - Collapsible side panel so the table stays center stage
 - Room state stored in Vercel Blob
 - Ready for GitHub + Vercel deployment
@@ -47,3 +47,10 @@ This app expects:
 - `BLOB_READ_WRITE_TOKEN` from a Vercel Blob store
 
 Then deploy with Vercel.
+
+## Card artwork
+
+The in-game card faces are served locally from the vector-playing-cards archive:
+https://code.google.com/archive/p/vector-playing-cards/downloads
+
+This build uses the SVG 1.3 set, extracted into `public/cards/vector-playing-cards/`, plus a local custom card back that matches the table theme.

@@ -155,21 +155,48 @@ export function rankLabel(rank: number): string {
   return FACE_LABELS[rank] ?? String(rank);
 }
 
-function rankImageToken(rank: number) {
-  if (rank === 10) {
-    return "0";
+function rankAssetToken(rank: number) {
+  if (rank === 14) {
+    return "ace";
   }
 
-  return rankLabel(rank);
+  if (rank === 13) {
+    return "king";
+  }
+
+  if (rank === 12) {
+    return "queen";
+  }
+
+  if (rank === 11) {
+    return "jack";
+  }
+
+  return String(rank);
+}
+
+function suitAssetToken(suit: Suit) {
+  switch (suit) {
+    case "S":
+      return "spades";
+    case "C":
+      return "clubs";
+    case "D":
+      return "diamonds";
+    case "H":
+      return "hearts";
+    default:
+      return assertNever(suit);
+  }
 }
 
 export function cardImageUrl(cardId: string) {
   const card = parseCard(cardId);
-  return `https://deckofcardsapi.com/static/img/${rankImageToken(card.rank)}${card.suit}.png`;
+  return `/cards/vector-playing-cards/faces/${rankAssetToken(card.rank)}_of_${suitAssetToken(card.suit)}.svg`;
 }
 
 export function cardBackImageUrl() {
-  return "https://deckofcardsapi.com/static/img/back.png";
+  return "/cards/vector-playing-cards/back.svg";
 }
 
 export function parseCard(cardId: string): Card {

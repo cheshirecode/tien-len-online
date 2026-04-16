@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="540" viewBox="0 0 360 540" role="img" aria-labelledby="title desc">
+  <title id="title">Tiến Lên card back</title>
+  <desc id="desc">Decorative green card back used for hidden hands.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0%" stop-color="#0f3d2e"/>
+      <stop offset="100%" stop-color="#08241c"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0%" stop-color="#f8e6a2"/>
+      <stop offset="100%" stop-color="#d7b45b"/>
+    </linearGradient>
+    <pattern id="diamonds" width="56" height="56" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="56" height="56" fill="none"/>
+      <rect x="20" y="20" width="16" height="16" rx="3" fill="rgba(255,255,255,0.06)"/>
+      <circle cx="28" cy="28" r="4" fill="rgba(248,230,162,0.55)"/>
+    </pattern>
+  </defs>
+  <rect x="12" y="12" width="336" height="516" rx="28" fill="url(#bg)" stroke="#f6edd1" stroke-width="6"/>
+  <rect x="28" y="28" width="304" height="484" rx="22" fill="none" stroke="url(#edge)" stroke-width="6"/>
+  <rect x="44" y="44" width="272" height="452" rx="18" fill="url(#diamonds)" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+  <g transform="translate(180 270)">
+    <circle r="104" fill="rgba(0,0,0,0.18)"/>
+    <circle r="90" fill="none" stroke="#f5d980" stroke-width="7"/>
+    <circle r="62" fill="none" stroke="#f5d980" stroke-width="5"/>
+    <path d="M0 -48 C28 -86 74 -46 43 -4 C23 24 5 44 0 64 C-5 44 -23 24 -43 -4 C-74 -46 -28 -86 0 -48Z" fill="#f25f5c" stroke="#ffe9c2" stroke-width="4"/>
+    <text y="12" text-anchor="middle" font-family="Georgia, serif" font-size="28" fill="#ffe9c2" letter-spacing="3">TIEN LEN</text>
+    <text y="42" text-anchor="middle" font-family="Georgia, serif" font-size="16" fill="rgba(255,233,194,0.86)" letter-spacing="4">MIEN NAM</text>
+  </g>
+  <g fill="#ffe9c2" opacity="0.9" font-family="Georgia, serif" text-anchor="middle">
+    <text x="50" y="78" font-size="18">TL</text>
+    <text x="310" y="78" font-size="18">TL</text>
+    <text x="50" y="476" font-size="18">TL</text>
+    <text x="310" y="476" font-size="18">TL</text>
+  </g>
+</svg>

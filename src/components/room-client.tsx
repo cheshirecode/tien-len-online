@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -78,10 +79,13 @@ function CardBackFan({ count }: { count: number }) {
   return (
     <div className="relative h-16 w-24">
       {Array.from({ length: visible }).map((_, index) => (
-        <img
+        <Image
           key={index}
           src={cardBackImageUrl()}
           alt="Card back"
+          width={48}
+          height={64}
+          unoptimized
           className="absolute top-0 h-16 w-12 rounded-lg object-cover shadow-lg"
           style={{
             left: `${index * 14}px`,
@@ -410,10 +414,13 @@ export function RoomClient({ code }: RoomClientProps) {
                 <div className="mt-6 flex min-h-36 flex-wrap items-center justify-center gap-3 sm:min-h-44">
                   {room.currentTrick?.cards.length ? (
                     room.currentTrick.cards.map((cardId, index) => (
-                      <img
+                      <Image
                         key={`${cardId}-${index}`}
                         src={cardImageUrl(cardId)}
                         alt={cardLabel(cardId)}
+                        width={102}
+                        height={144}
+                        unoptimized
                         className={`table-play-card h-28 w-20 rounded-xl object-cover shadow-2xl sm:h-36 sm:w-[6.4rem] ${
                           activeEffect?.type === "chop-two" ? "chop-shake" : ""
                         }`}
@@ -525,9 +532,12 @@ export function RoomClient({ code }: RoomClientProps) {
                         } ${draggedCardId === cardId ? "opacity-40" : "opacity-100"}`}
                         style={{ marginLeft: index === 0 ? 0 : -18 }}
                       >
-                        <img
+                        <Image
                           src={cardImageUrl(cardId)}
                           alt={cardLabel(cardId)}
+                          width={128}
+                          height={176}
+                          unoptimized
                           className={`h-44 w-32 rounded-[1rem] object-cover shadow-[0_18px_40px_rgba(0,0,0,0.45)] transition ${
                             selected ? "ring-4 ring-emerald-300/60" : "group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.5)]"
                           }`}
