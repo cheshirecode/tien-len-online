@@ -302,7 +302,7 @@ export function RoomClient({ code }: RoomClientProps) {
   }, [room?.lastEffect, seenEffectId]);
 
   useEffect(() => {
-    if (!room) {
+    if (room?.settings.turnSeconds === undefined) {
       return;
     }
 
