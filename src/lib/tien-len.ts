@@ -212,6 +212,10 @@ export function comboTypeLabel(combo: Combination | null): string {
 }
 
 function rankAssetToken(rank: number) {
+  if (rank === 15) {
+    return "2";
+  }
+
   if (rank === 14) {
     return "ace";
   }
