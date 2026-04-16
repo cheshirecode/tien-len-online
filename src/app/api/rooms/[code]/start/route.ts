@@ -20,6 +20,10 @@ export async function POST(request: Request, context: RouteContext<"/api/rooms/[
         throw new Error("Only the host can start the hand.");
       }
 
+      if (room.status === "active") {
+        throw new Error("Finish the current hand before dealing a new one.");
+      }
+
       if (room.players.length !== 4) {
         throw new Error("Southern Tiến Lên needs 4 players in this build.");
       }

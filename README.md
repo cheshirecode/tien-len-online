@@ -7,8 +7,13 @@ A 4-player multiplayer Tiến Lên Miền Nam web app built with Next.js and Typ
 - Southern Tiến Lên rules
 - 4 players, 52 cards, 13 cards each
 - Room-based multiplayer flow
+- Observer mode when the room is already full
 - Server-authoritative move validation
 - Bomb / chop support for 2s
+- Host setting to show or hide opponent card counts
+- Manually reorder your hand with drag-and-drop
+- Real card-face images for hand and table cards
+- Collapsible side panel so the table stays center stage
 - Room state stored in Vercel Blob
 - Ready for GitHub + Vercel deployment
 

@@ -12,6 +12,19 @@ export type Suit = (typeof SUITS)[number];
 export type RoomStatus = "lobby" | "active" | "finished";
 export type ComboType = "single" | "pair" | "triple" | "quad" | "straight" | "double-straight";
 
+export type RoomSettings = {
+  showCardCounts: boolean;
+};
+
+export type RoomEffectType = "play-two" | "chop-two";
+
+export type RoomEffect = {
+  id: string;
+  type: RoomEffectType;
+  actorName: string;
+  message: string;
+};
+
 export type Card = {
   id: string;
   rank: number;
@@ -55,6 +68,8 @@ export type RoomState = {
   previousWinnerPlayerId: string | null;
   handNumber: number;
   log: string[];
+  settings: RoomSettings;
+  lastEffect: RoomEffect | null;
 };
 
 export type PublicPlayerState = {
@@ -80,6 +95,8 @@ export type PublicRoomState = {
   previousWinnerPlayerId: string | null;
   handNumber: number;
   log: string[];
+  settings: RoomSettings;
+  lastEffect: RoomEffect | null;
   players: PublicPlayerState[];
 };
 
@@ -96,6 +113,10 @@ const FACE_LABELS: Record<number, string> = {
   13: "K",
   14: "A",
   15: "2",
+};
+
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
+  showCardCounts: true,
 };
 
 function assertNever(value: never): never {
@@ -132,6 +153,23 @@ export function comboLabel(combo: Combination | null): string {
 
 export function rankLabel(rank: number): string {
   return FACE_LABELS[rank] ?? String(rank);
+}
+
+function rankImageToken(rank: number) {
+  if (rank === 10) {
+    return "0";
+  }
+
+  return rankLabel(rank);
+}
+
+export function cardImageUrl(cardId: string) {
+  const card = parseCard(cardId);
+  return `https://deckofcardsapi.com/static/img/${rankImageToken(card.rank)}${card.suit}.png`;
+}
+
+export function cardBackImageUrl() {
+  return "https://deckofcardsapi.com/static/img/back.png";
 }
 
 export function parseCard(cardId: string): Card {
@@ -275,6 +313,19 @@ function isTwoCombination(combo: Combination): boolean {
   return false;
 }
 
+export function comboContainsTwo(combo: Combination) {
+  return combo.cards.some((cardId) => parseCard(cardId).rank === 15);
+}
+
+function buildEffect(type: RoomEffectType, actorName: string, message: string): RoomEffect {
+  return {
+    id: crypto.randomUUID(),
+    type,
+    actorName,
+    message,
+  };
+}
+
 function bombThresholdForTwo(combo: Combination): number | null {
   if (!isTwoCombination(combo)) {
     return null;
@@ -374,6 +425,21 @@ function appendLog(room: RoomState, message: string): RoomState {
   };
 }
 
+export function updateRoomSettings(room: RoomState, settings: Partial<RoomSettings>): RoomState {
+  const nextShowCardCounts = settings.showCardCounts ?? room.settings.showCardCounts;
+
+  return appendLog(
+    {
+      ...room,
+      settings: {
+        ...room.settings,
+        ...settings,
+      },
+    },
+    `Room settings updated. Card counts are ${nextShowCardCounts ? "visible" : "hidden"}.`,
+  );
+}
+
 export function startHand(room: RoomState): RoomState {
   const playerIds = [...room.players].sort((a, b) => a.seat - b.seat).map((player) => player.id);
   const deck = shuffle(createDeck());
@@ -398,6 +464,7 @@ export function startHand(room: RoomState): RoomState {
       passedPlayerIds: [],
       winnerOrder: [],
       turnPlayerId: startingPlayerId,
+      lastEffect: null,
       players: room.players.map((player) => ({
         ...player,
         hand: hands.get(player.id) ?? [],
@@ -453,6 +520,9 @@ export function playCards(room: RoomState, playerId: string, selectedCardIds: st
     throw new Error("Your play does not beat the current combination.");
   }
 
+  const chopTwo = Boolean(room.currentTrick && isTwoCombination(room.currentTrick.combo) && combo.isBomb);
+  const playedTwo = comboContainsTwo(combo);
+
   const updatedPlayers = room.players.map((entry) => {
     if (entry.id !== playerId) {
       return entry;
@@ -476,6 +546,11 @@ export function playCards(room: RoomState, playerId: string, selectedCardIds: st
         byPlayerId: playerId,
         combo,
       },
+      lastEffect: chopTwo
+        ? buildEffect("chop-two", player.name, `${player.name} chopped a 2.`)
+        : playedTwo
+          ? buildEffect("play-two", player.name, `${player.name} slammed a 2 on the table.`)
+          : room.lastEffect,
     },
     `${player.name} played ${comboLabel(combo)}.`,
   );
@@ -499,7 +574,7 @@ export function playCards(room: RoomState, playerId: string, selectedCardIds: st
         turnPlayerId: null,
         previousWinnerPlayerId: nextRoom.winnerOrder[0] ?? playerId,
       },
-      `${player.name} wins the hand.`,
+      `${player.name} wins the hand. Everyone else is out except the last player standing.`,
     );
   }
 
@@ -596,6 +671,8 @@ export function makePublicRoomState(room: RoomState, viewerPlayerId: string | nu
     previousWinnerPlayerId: room.previousWinnerPlayerId,
     handNumber: room.handNumber,
     log: room.log,
+    settings: room.settings,
+    lastEffect: room.lastEffect,
     players: [...room.players]
       .sort((a, b) => a.seat - b.seat)
       .map((player) => ({
@@ -633,6 +710,8 @@ export function createEmptyRoom(code: string, hostPlayerId: string, hostName: st
     winnerOrder: [],
     previousWinnerPlayerId: null,
     handNumber: 0,
+    settings: DEFAULT_ROOM_SETTINGS,
+    lastEffect: null,
     log: [`${hostName} created room ${code}.`],
   };
 }
