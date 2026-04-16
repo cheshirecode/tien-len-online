@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request, context: RouteContext<"/api/rooms/[code]/settings">) {
   try {
     const { code } = await context.params;
-    const body = (await request.json()) as { playerId?: string; showCardCounts?: boolean };
+    const body = (await request.json()) as { playerId?: string; showCardCounts?: boolean; showPlayedCards?: boolean; turnSeconds?: number };
     const playerId = body.playerId?.trim();
 
     if (!playerId) {
@@ -21,7 +21,11 @@ export async function POST(request: Request, context: RouteContext<"/api/rooms/[
       }
 
       return {
-        room: updateRoomSettings(room, { showCardCounts: Boolean(body.showCardCounts) }),
+        room: updateRoomSettings(room, {
+          ...(body.showCardCounts === undefined ? {} : { showCardCounts: Boolean(body.showCardCounts) }),
+          ...(body.showPlayedCards === undefined ? {} : { showPlayedCards: Boolean(body.showPlayedCards) }),
+          ...(body.turnSeconds === undefined ? {} : { turnSeconds: Number(body.turnSeconds) }),
+        }),
         payload: null,
       };
     });

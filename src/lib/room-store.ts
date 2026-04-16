@@ -1,8 +1,13 @@
-import { BlobNotFoundError, get, head, put } from "@vercel/blob";
+import { BlobNotFoundError, del, get, head, list, put } from "@vercel/blob";
 
-import type { RoomState } from "@/lib/tien-len";
+import { makeRoomSummary, resolveExpiredTurn, type RoomState, type RoomSummary } from "@/lib/tien-len";
 
 const ROOM_PREFIX = "rooms/";
+const ROOM_EXPIRY_MS = {
+  lobby: 1000 * 60 * 60 * 6,
+  active: 1000 * 60 * 60 * 24,
+  finished: 1000 * 60 * 60 * 3,
+} as const;
 
 function ensureToken() {
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
@@ -12,6 +17,19 @@ function ensureToken() {
 
 function roomPath(code: string) {
   return `${ROOM_PREFIX}${code.toUpperCase()}.json`;
+}
+
+function roomExpiryMs(room: RoomState) {
+  return ROOM_EXPIRY_MS[room.status];
+}
+
+function isExpiredRoom(room: RoomState, now = Date.now()) {
+  return Date.parse(room.updatedAt) + roomExpiryMs(room) <= now;
+}
+
+async function deleteRoomPath(pathname: string) {
+  ensureToken();
+  await del(pathname, { token: process.env.BLOB_READ_WRITE_TOKEN });
 }
 
 export async function roomExists(code: string) {
@@ -32,7 +50,8 @@ export async function roomExists(code: string) {
 export async function readRoom(code: string) {
   ensureToken();
 
-  const result = await get(roomPath(code), {
+  const path = roomPath(code);
+  const result = await get(path, {
     access: "private",
     useCache: false,
     token: process.env.BLOB_READ_WRITE_TOKEN,
@@ -43,7 +62,18 @@ export async function readRoom(code: string) {
   }
 
   const json = await new Response(result.stream).text();
-  return JSON.parse(json) as RoomState;
+  const parsed = JSON.parse(json) as RoomState;
+  if (isExpiredRoom(parsed)) {
+    await deleteRoomPath(path);
+    return null;
+  }
+
+  const normalized = resolveExpiredTurn(parsed);
+  if (JSON.stringify(normalized) !== JSON.stringify(parsed)) {
+    return writeRoom(normalized);
+  }
+
+  return normalized;
 }
 
 export async function writeRoom(room: RoomState) {
@@ -75,10 +105,37 @@ export async function withRoomMutation<T>(
   }
 
   const { room: nextRoom, payload } = await mutator(room);
-  const savedRoom = await writeRoom(nextRoom);
+  const savedRoom = await writeRoom(resolveExpiredTurn(nextRoom));
 
   return {
     room: savedRoom,
     payload,
   };
+}
+
+export async function listRooms(): Promise<RoomSummary[]> {
+  ensureToken();
+
+  const rooms: RoomSummary[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const result = await list({
+      prefix: ROOM_PREFIX,
+      cursor,
+      limit: 200,
+      token: process.env.BLOB_READ_WRITE_TOKEN,
+    });
+
+    for (const blob of result.blobs) {
+      const room = await readRoom(blob.pathname.replace(/^rooms\//, "").replace(/\.json$/, ""));
+      if (room) {
+        rooms.push(makeRoomSummary(room));
+      }
+    }
+
+    cursor = result.hasMore ? result.cursor : undefined;
+  } while (cursor);
+
+  return rooms.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
 }

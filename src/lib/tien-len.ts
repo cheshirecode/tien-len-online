@@ -14,6 +14,8 @@ export type ComboType = "single" | "pair" | "triple" | "quad" | "straight" | "do
 
 export type RoomSettings = {
   showCardCounts: boolean;
+  showPlayedCards: boolean;
+  turnSeconds: number;
 };
 
 export type RoomEffectType = "play-two" | "chop-two";
@@ -54,6 +56,16 @@ export type PlayedTrick = {
   combo: Combination;
 };
 
+export type PlayedHistoryEntry = {
+  id: string;
+  handNumber: number;
+  byPlayerId: string;
+  byPlayerName: string;
+  cards: string[];
+  combo: Combination;
+  createdAt: string;
+};
+
 export type RoomState = {
   code: string;
   createdAt: string;
@@ -70,6 +82,9 @@ export type RoomState = {
   log: string[];
   settings: RoomSettings;
   lastEffect: RoomEffect | null;
+  playedHistory: PlayedHistoryEntry[];
+  turnStartedAt: string | null;
+  turnDeadlineAt: string | null;
 };
 
 export type PublicPlayerState = {
@@ -97,7 +112,23 @@ export type PublicRoomState = {
   log: string[];
   settings: RoomSettings;
   lastEffect: RoomEffect | null;
+  playedHistory: PlayedHistoryEntry[];
+  turnStartedAt: string | null;
+  turnDeadlineAt: string | null;
   players: PublicPlayerState[];
+};
+
+export type RoomSummary = {
+  code: string;
+  status: RoomStatus;
+  playerCount: number;
+  maxPlayers: number;
+  updatedAt: string;
+  createdAt: string;
+  handNumber: number;
+  hostName: string;
+  isJoinable: boolean;
+  isObservable: boolean;
 };
 
 const SUIT_ORDER: Record<Suit, number> = {
@@ -117,6 +148,8 @@ const FACE_LABELS: Record<number, string> = {
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   showCardCounts: true,
+  showPlayedCards: false,
+  turnSeconds: 20,
 };
 
 function assertNever(value: never): never {
@@ -153,6 +186,29 @@ export function comboLabel(combo: Combination | null): string {
 
 export function rankLabel(rank: number): string {
   return FACE_LABELS[rank] ?? String(rank);
+}
+
+export function comboTypeLabel(combo: Combination | null): string {
+  if (!combo) {
+    return "Free lead";
+  }
+
+  switch (combo.type) {
+    case "single":
+      return "Single";
+    case "pair":
+      return "Pair";
+    case "triple":
+      return "Triple";
+    case "quad":
+      return "Four of a kind";
+    case "straight":
+      return `Straight · ${combo.length}`;
+    case "double-straight":
+      return `Double straight · ${combo.pairCount ?? combo.length / 2} pairs`;
+    default:
+      return assertNever(combo.type);
+  }
 }
 
 function rankAssetToken(rank: number) {
@@ -448,32 +504,99 @@ function eligibleAfterPlay(room: RoomState, fromPlayerId: string): string | null
 function appendLog(room: RoomState, message: string): RoomState {
   return {
     ...room,
-    log: [message, ...room.log].slice(0, 14),
+    log: [message, ...room.log].slice(0, 40),
   };
 }
 
+function computeTurnTimes(turnSeconds: number) {
+  const startedAt = new Date().toISOString();
+  return {
+    turnStartedAt: startedAt,
+    turnDeadlineAt: new Date(Date.now() + turnSeconds * 1000).toISOString(),
+  };
+}
+
+function setTurn(room: RoomState, nextPlayerId: string | null): RoomState {
+  if (!nextPlayerId) {
+    return {
+      ...room,
+      turnPlayerId: null,
+      turnStartedAt: null,
+      turnDeadlineAt: null,
+    };
+  }
+
+  return {
+    ...room,
+    turnPlayerId: nextPlayerId,
+    ...computeTurnTimes(room.settings.turnSeconds),
+  };
+}
+
+function recordPlayedHistory(room: RoomState, player: PlayerState, combo: Combination, cards: string[]): RoomState {
+  return {
+    ...room,
+    playedHistory: [
+      {
+        id: crypto.randomUUID(),
+        handNumber: room.handNumber,
+        byPlayerId: player.id,
+        byPlayerName: player.name,
+        cards,
+        combo,
+        createdAt: new Date().toISOString(),
+      },
+      ...room.playedHistory,
+    ].slice(0, 120),
+  };
+}
+
+function effectiveFirstOpeningMove(room: RoomState): boolean {
+  return room.handNumber === 1 && room.currentTrick === null && room.playedHistory.length === 0;
+}
+
+function lowestOpeningPlay(room: RoomState, player: PlayerState): string[] {
+  const sortedHand = sortCardIds(player.hand);
+  if (effectiveFirstOpeningMove(room) && sortedHand.includes("3S")) {
+    return ["3S"];
+  }
+
+  return [sortedHand[0]];
+}
+
 export function updateRoomSettings(room: RoomState, settings: Partial<RoomSettings>): RoomState {
-  const nextShowCardCounts = settings.showCardCounts ?? room.settings.showCardCounts;
+  const nextSettings: RoomSettings = {
+    ...room.settings,
+    ...settings,
+    turnSeconds: Math.min(120, Math.max(5, Math.floor(settings.turnSeconds ?? room.settings.turnSeconds))),
+  };
 
   return appendLog(
     {
       ...room,
-      settings: {
-        ...room.settings,
-        ...settings,
-      },
+      settings: nextSettings,
+      ...(room.turnPlayerId ? computeTurnTimes(nextSettings.turnSeconds) : {}),
     },
-    `Room settings updated. Card counts are ${nextShowCardCounts ? "visible" : "hidden"}.`,
+    `Room settings updated. Card counts ${nextSettings.showCardCounts ? "on" : "off"}, played-card history ${nextSettings.showPlayedCards ? "on" : "off"}, turn timer ${nextSettings.turnSeconds}s.`,
   );
 }
 
 export function startHand(room: RoomState): RoomState {
-  const playerIds = [...room.players].sort((a, b) => a.seat - b.seat).map((player) => player.id);
-  const deck = shuffle(createDeck());
-  const hands = new Map<string, string[]>();
+  const seatedPlayers = [...room.players].sort((a, b) => a.seat - b.seat);
+  const playerIds = seatedPlayers.map((player) => player.id);
+  const cardsPerPlayer = 13;
+  const fullDeck = shuffle(createDeck());
+  const dealtCount = playerIds.length * cardsPerPlayer;
+  const deck = [...fullDeck];
+  const threeOfSpadesIndex = deck.indexOf("3S");
 
+  if (threeOfSpadesIndex >= dealtCount && threeOfSpadesIndex !== -1) {
+    [deck[0], deck[threeOfSpadesIndex]] = [deck[threeOfSpadesIndex], deck[0]];
+  }
+
+  const hands = new Map<string, string[]>();
   playerIds.forEach((playerId, index) => {
-    hands.set(playerId, sortCardIds(deck.slice(index * 13, (index + 1) * 13)));
+    hands.set(playerId, sortCardIds(deck.slice(index * cardsPerPlayer, (index + 1) * cardsPerPlayer)));
   });
 
   let startingPlayerId = room.previousWinnerPlayerId;
@@ -482,7 +605,7 @@ export function startHand(room: RoomState): RoomState {
     startingPlayerId = threeOfSpadesOwner?.[0] ?? playerIds[0];
   }
 
-  return appendLog(
+  const nextRoom = setTurn(
     {
       ...room,
       status: "active",
@@ -490,20 +613,25 @@ export function startHand(room: RoomState): RoomState {
       currentTrick: null,
       passedPlayerIds: [],
       winnerOrder: [],
-      turnPlayerId: startingPlayerId,
       lastEffect: null,
+      playedHistory: [],
       players: room.players.map((player) => ({
         ...player,
         hand: hands.get(player.id) ?? [],
         finishedAt: null,
       })),
     },
-    `Hand ${room.handNumber + 1} started. ${room.players.find((player) => player.id === startingPlayerId)?.name ?? "A player"} leads.`,
+    startingPlayerId,
+  );
+
+  return appendLog(
+    nextRoom,
+    `Hand ${room.handNumber + 1} started with ${playerIds.length} players. ${room.players.find((player) => player.id === startingPlayerId)?.name ?? "A player"} leads.`,
   );
 }
 
 function isFirstOpeningMove(room: RoomState): boolean {
-  return room.handNumber === 1 && room.currentTrick === null && room.previousWinnerPlayerId === null;
+  return effectiveFirstOpeningMove(room);
 }
 
 export function playCards(room: RoomState, playerId: string, selectedCardIds: string[]): RoomState {
@@ -565,20 +693,25 @@ export function playCards(room: RoomState, playerId: string, selectedCardIds: st
 
   const updatedPlayer = updatedPlayers.find((entry) => entry.id === playerId)!;
   let nextRoom: RoomState = appendLog(
-    {
-      ...room,
-      players: updatedPlayers,
-      currentTrick: {
-        cards: selected,
-        byPlayerId: playerId,
-        combo,
+    recordPlayedHistory(
+      {
+        ...room,
+        players: updatedPlayers,
+        currentTrick: {
+          cards: selected,
+          byPlayerId: playerId,
+          combo,
+        },
+        lastEffect: chopTwo
+          ? buildEffect("chop-two", player.name, `${player.name} chopped a 2.`)
+          : playedTwo
+            ? buildEffect("play-two", player.name, `${player.name} slammed a 2 on the table.`)
+            : room.lastEffect,
       },
-      lastEffect: chopTwo
-        ? buildEffect("chop-two", player.name, `${player.name} chopped a 2.`)
-        : playedTwo
-          ? buildEffect("play-two", player.name, `${player.name} slammed a 2 on the table.`)
-          : room.lastEffect,
-    },
+      player,
+      combo,
+      selected,
+    ),
     `${player.name} played ${comboLabel(combo)}.`,
   );
 
@@ -595,12 +728,14 @@ export function playCards(room: RoomState, playerId: string, selectedCardIds: st
   const activePlayers = nextRoom.players.filter((entry) => entry.finishedAt === null);
   if (activePlayers.length <= 1) {
     return appendLog(
-      {
-        ...nextRoom,
-        status: "finished",
-        turnPlayerId: null,
-        previousWinnerPlayerId: nextRoom.winnerOrder[0] ?? playerId,
-      },
+      setTurn(
+        {
+          ...nextRoom,
+          status: "finished",
+          previousWinnerPlayerId: nextRoom.winnerOrder[0] ?? playerId,
+        },
+        null,
+      ),
       `${player.name} wins the hand. Everyone else is out except the last player standing.`,
     );
   }
@@ -613,24 +748,23 @@ export function playCards(room: RoomState, playerId: string, selectedCardIds: st
       : nextActivePlayerId(nextRoom.players, leadPlayerId);
 
     return appendLog(
-      {
-        ...nextRoom,
-        currentTrick: null,
-        passedPlayerIds: [],
-        turnPlayerId: freshLeader,
-        previousWinnerPlayerId: nextRoom.previousWinnerPlayerId,
-      },
+      setTurn(
+        {
+          ...nextRoom,
+          currentTrick: null,
+          passedPlayerIds: [],
+          previousWinnerPlayerId: nextRoom.previousWinnerPlayerId,
+        },
+        freshLeader,
+      ),
       `Pile cleared. ${nextRoom.players.find((entry) => entry.id === freshLeader)?.name ?? "Next player"} leads.`,
     );
   }
 
-  return {
-    ...nextRoom,
-    turnPlayerId: nextPlayerId,
-  };
+  return setTurn(nextRoom, nextPlayerId);
 }
 
-export function passTurn(room: RoomState, playerId: string): RoomState {
+export function passTurn(room: RoomState, playerId: string, reason: "manual" | "timeout" = "manual"): RoomState {
   if (room.status !== "active") {
     throw new Error("The hand has not started yet.");
   }
@@ -657,15 +791,12 @@ export function passTurn(room: RoomState, playerId: string): RoomState {
       ...room,
       passedPlayerIds: [...room.passedPlayerIds, playerId],
     },
-    `${player.name} passed.`,
+    reason === "timeout" ? `${player.name} timed out and auto-passed.` : `${player.name} passed.`,
   );
 
   const nextPlayerId = eligibleAfterPlay(nextRoom, playerId);
   if (nextPlayerId) {
-    return {
-      ...nextRoom,
-      turnPlayerId: nextPlayerId,
-    };
+    return setTurn(nextRoom, nextPlayerId);
   }
 
   const leadPlayerId = nextRoom.currentTrick?.byPlayerId ?? playerId;
@@ -674,14 +805,43 @@ export function passTurn(room: RoomState, playerId: string): RoomState {
     : nextActivePlayerId(nextRoom.players, leadPlayerId);
 
   return appendLog(
-    {
-      ...nextRoom,
-      currentTrick: null,
-      passedPlayerIds: [],
-      turnPlayerId: freshLeader,
-    },
+    setTurn(
+      {
+        ...nextRoom,
+        currentTrick: null,
+        passedPlayerIds: [],
+      },
+      freshLeader,
+    ),
     `Pile cleared. ${nextRoom.players.find((entry) => entry.id === freshLeader)?.name ?? "Next player"} leads.`,
   );
+}
+
+export function resolveExpiredTurn(room: RoomState, now = Date.now()): RoomState {
+  let nextRoom = room;
+
+  while (
+    nextRoom.status === "active" &&
+    nextRoom.turnPlayerId &&
+    nextRoom.turnDeadlineAt &&
+    Date.parse(nextRoom.turnDeadlineAt) <= now
+  ) {
+    const player = nextRoom.players.find((entry) => entry.id === nextRoom.turnPlayerId && entry.finishedAt === null);
+    if (!player) {
+      nextRoom = setTurn(nextRoom, nextActivePlayerId(nextRoom.players, nextRoom.turnPlayerId));
+      break;
+    }
+
+    if (nextRoom.currentTrick) {
+      nextRoom = passTurn(nextRoom, player.id, "timeout");
+      continue;
+    }
+
+    const openingCards = lowestOpeningPlay(nextRoom, player);
+    nextRoom = appendLog(playCards(nextRoom, player.id, openingCards), `${player.name} timed out, so the table auto-played the lowest legal opener.`);
+  }
+
+  return nextRoom;
 }
 
 export function makePublicRoomState(room: RoomState, viewerPlayerId: string | null): PublicRoomState {
@@ -700,6 +860,9 @@ export function makePublicRoomState(room: RoomState, viewerPlayerId: string | nu
     log: room.log,
     settings: room.settings,
     lastEffect: room.lastEffect,
+    playedHistory: room.playedHistory,
+    turnStartedAt: room.turnStartedAt,
+    turnDeadlineAt: room.turnDeadlineAt,
     players: [...room.players]
       .sort((a, b) => a.seat - b.seat)
       .map((player) => ({
@@ -711,6 +874,21 @@ export function makePublicRoomState(room: RoomState, viewerPlayerId: string | nu
         isSelf: player.id === viewerPlayerId,
         hand: player.id === viewerPlayerId ? player.hand : null,
       })),
+  };
+}
+
+export function makeRoomSummary(room: RoomState): RoomSummary {
+  return {
+    code: room.code,
+    status: room.status,
+    playerCount: room.players.length,
+    maxPlayers: 4,
+    updatedAt: room.updatedAt,
+    createdAt: room.createdAt,
+    handNumber: room.handNumber,
+    hostName: room.players.find((player) => player.id === room.hostPlayerId)?.name ?? "Host",
+    isJoinable: room.status === "lobby" && room.players.length < 4,
+    isObservable: room.status === "active" || room.players.length >= 4,
   };
 }
 
@@ -739,6 +917,9 @@ export function createEmptyRoom(code: string, hostPlayerId: string, hostName: st
     handNumber: 0,
     settings: DEFAULT_ROOM_SETTINGS,
     lastEffect: null,
+    playedHistory: [],
+    turnStartedAt: null,
+    turnDeadlineAt: null,
     log: [`${hostName} created room ${code}.`],
   };
 }

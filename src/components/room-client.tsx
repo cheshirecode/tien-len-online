@@ -11,6 +11,7 @@ import {
   classifyCombination,
   comboContainsTwo,
   comboLabel,
+  comboTypeLabel,
   type Combination,
   type PublicPlayerState,
   type PublicRoomState,
@@ -28,10 +29,10 @@ type RoomClientProps = {
 type SeatPosition = "bottom" | "right" | "top" | "left";
 
 const seatPositionClasses: Record<SeatPosition, string> = {
-  bottom: "left-1/2 bottom-4 w-[min(26rem,calc(100%-2rem))] -translate-x-1/2",
-  right: "right-4 top-1/2 w-52 -translate-y-1/2",
-  top: "left-1/2 top-4 w-[min(22rem,calc(100%-2rem))] -translate-x-1/2",
-  left: "left-4 top-1/2 w-52 -translate-y-1/2",
+  bottom: "left-1/2 bottom-2 w-[min(24rem,calc(100%-1rem))] -translate-x-1/2 sm:bottom-3",
+  right: "right-1 top-1/2 w-28 -translate-y-1/2 sm:right-3 sm:w-44",
+  top: "left-1/2 top-2 w-[min(20rem,calc(100%-1rem))] -translate-x-1/2 sm:top-3",
+  left: "left-1 top-1/2 w-28 -translate-y-1/2 sm:left-3 sm:w-44",
 };
 
 function syncHandOrder(currentOrder: string[], nextHand: string[]) {
@@ -73,11 +74,35 @@ function visualSeatPosition(playerSeat: number, anchorSeat: number): SeatPositio
   return ["bottom", "right", "top", "left"][offset] as SeatPosition;
 }
 
+function formatCountdown(deadline: string | null, nowMs: number) {
+  if (!deadline) {
+    return null;
+  }
+
+  return Math.max(0, Math.ceil((Date.parse(deadline) - nowMs) / 1000));
+}
+
+function handFanStyle(index: number, total: number, selected: boolean) {
+  const middle = (total - 1) / 2;
+  const offset = index - middle;
+  const baseY = Math.abs(offset) * 3;
+
+  return {
+    marginLeft: index === 0 ? 0 : -48,
+    transform: `translateY(${selected ? -20 : baseY}px) rotate(${offset * 4}deg)`,
+    zIndex: selected ? 200 + index : 100 + index,
+  };
+}
+
+function cardMiniStack(cards: string[]) {
+  return cards.slice(0, 6);
+}
+
 function CardBackFan({ count }: { count: number }) {
-  const visible = Math.min(Math.max(count, 1), 4);
+  const visible = Math.min(Math.max(count, 1), 5);
 
   return (
-    <div className="relative h-16 w-24">
+    <div className="relative h-14 w-20 sm:h-16 sm:w-24">
       {Array.from({ length: visible }).map((_, index) => (
         <Image
           key={index}
@@ -86,10 +111,10 @@ function CardBackFan({ count }: { count: number }) {
           width={48}
           height={64}
           unoptimized
-          className="absolute top-0 h-16 w-12 rounded-lg object-cover shadow-lg"
+          className="absolute top-0 h-14 w-10 rounded-[4px] object-cover shadow-lg sm:h-16 sm:w-12"
           style={{
-            left: `${index * 14}px`,
-            transform: `rotate(${(index - (visible - 1) / 2) * 5}deg)`,
+            left: `${index * 10}px`,
+            transform: `rotate(${(index - (visible - 1) / 2) * 7}deg)`,
           }}
         />
       ))}
@@ -102,46 +127,52 @@ function PlayerSeat({
   room,
   viewerPlayerId,
   seatPosition,
+  nowMs,
 }: {
   player: PublicPlayerState;
   room: PublicRoomState;
   viewerPlayerId: string | null;
   seatPosition: SeatPosition;
+  nowMs: number;
 }) {
   const isTurn = room.turnPlayerId === player.id;
   const isPassed = room.passedPlayerIds.includes(player.id);
   const showCount = room.settings.showCardCounts;
+  const secondsLeft = isTurn ? formatCountdown(room.turnDeadlineAt, nowMs) : null;
 
   return (
     <div
-      className={`absolute ${seatPositionClasses[seatPosition]} rounded-3xl border border-white/12 bg-slate-950/72 p-3 shadow-2xl backdrop-blur ${
-        isTurn ? "ring-2 ring-emerald-300/70" : ""
+      className={`absolute ${seatPositionClasses[seatPosition]} border bg-slate-950/78 p-2 shadow-2xl backdrop-blur sm:p-3 ${
+        isTurn ? "border-emerald-300/70 shadow-[0_0_0_1px_rgba(110,231,183,0.35)]" : "border-white/12"
       }`}
+      style={{ borderRadius: 10 }}
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-base font-semibold text-white">
+          <div className="truncate text-sm font-semibold text-white sm:text-base">
             {player.name}
             {player.id === viewerPlayerId ? " · You" : ""}
           </div>
-          <div className="mt-1 flex flex-wrap gap-2 text-[11px] uppercase tracking-[0.22em] text-white/40">
+          <div className="mt-1 flex flex-wrap gap-1.5 text-[10px] uppercase tracking-[0.2em] text-white/45 sm:text-[11px]">
             <span>Seat {player.seat + 1}</span>
             {isTurn ? <span className="text-emerald-300">Turn</span> : null}
             {isPassed ? <span className="text-amber-200">Passed</span> : null}
             {player.finishedAt ? <span className="text-sky-200">Out</span> : null}
           </div>
         </div>
-        <div className="text-right text-sm text-white/72">
-          <div className="rounded-full border border-white/12 bg-white/8 px-3 py-1">
-            {showCount ? `${player.cardCount} cards` : player.isSelf ? `${player.cardCount} cards` : "Cards hidden"}
+        <div className="text-right">
+          <div className="inline-flex min-w-[58px] items-center justify-center border border-white/10 bg-white/8 px-2 py-1 text-xs text-white/75" style={{ borderRadius: 8 }}>
+            {showCount || player.isSelf ? `${player.cardCount}` : "?"}
           </div>
+          {isTurn && secondsLeft !== null ? <div className="mt-1 text-xs font-semibold text-emerald-200">{secondsLeft}s</div> : null}
         </div>
       </div>
       {!player.isSelf ? (
-        <div className="mt-3 flex justify-center">
+        <div className="mt-2 flex justify-center sm:mt-3">
           <CardBackFan count={player.cardCount} />
         </div>
       ) : null}
+      {isTurn ? <div className="turn-seat-pulse pointer-events-none absolute inset-0" style={{ borderRadius: 10 }} /> : null}
     </div>
   );
 }
@@ -155,9 +186,15 @@ export function RoomClient({ code }: RoomClientProps) {
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
-  const [asideOpen, setAsideOpen] = useState(true);
+  const [asideOpen, setAsideOpen] = useState(false);
   const [activeEffect, setActiveEffect] = useState<RoomEffect | null>(null);
   const [seenEffectId, setSeenEffectId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [turnSecondsInput, setTurnSecondsInput] = useState("20");
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
+    typeof window !== "undefined" && "Notification" in window ? window.Notification.permission : "unsupported",
+  );
+  const [lastNotifiedTurnStart, setLastNotifiedTurnStart] = useState<string | null>(null);
 
   const selectionCombo = useMemo<Combination | null>(() => classifyCombination(selectedCards), [selectedCards]);
   const selfPlayer = room?.players.find((player) => player.id === playerId) ?? null;
@@ -176,6 +213,8 @@ export function RoomClient({ code }: RoomClientProps) {
   const canJoinSeat = Boolean(room && !viewerHasSeat && room.status === "lobby" && room.players.length < 4);
   const isObserver = Boolean(room && !viewerHasSeat && !canJoinSeat);
   const tableHasTwo = Boolean(room?.currentTrick && comboContainsTwo(room.currentTrick.combo));
+  const secondsLeft = formatCountdown(room?.turnDeadlineAt ?? null, nowMs);
+  const currentTurnName = room?.turnPlayerId ? room.players.find((player) => player.id === room.turnPlayerId)?.name ?? "Unknown" : null;
 
   const loadRoom = useCallback(
     async (currentPlayerId: string | null) => {
@@ -192,6 +231,12 @@ export function RoomClient({ code }: RoomClientProps) {
     },
     [code],
   );
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
+      setAsideOpen(true);
+    }
+  }, []);
 
   useEffect(() => {
     const raw = localStorage.getItem(roomStorageKey(code));
@@ -227,13 +272,18 @@ export function RoomClient({ code }: RoomClientProps) {
     void run();
     const timer = window.setInterval(() => {
       void run();
-    }, 1400);
+    }, 1200);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
   }, [loadRoom, playerId]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     setHandOrder((current) => syncHandOrder(current, selfPlayer?.hand ?? []));
@@ -251,9 +301,44 @@ export function RoomClient({ code }: RoomClientProps) {
     return () => window.clearTimeout(timer);
   }, [room?.lastEffect, seenEffectId]);
 
+  useEffect(() => {
+    if (!room) {
+      return;
+    }
+
+    setTurnSecondsInput(String(room.settings.turnSeconds));
+  }, [room?.settings.turnSeconds]);
+
+  useEffect(() => {
+    if (!canAct || !room?.turnStartedAt) {
+      return;
+    }
+
+    if (room.turnStartedAt === lastNotifiedTurnStart) {
+      return;
+    }
+
+    setLastNotifiedTurnStart(room.turnStartedAt);
+    if (notificationPermission === "granted" && typeof document !== "undefined" && document.hidden) {
+      new Notification("Your turn in Tiến Lên", {
+        body: `${currentTurnName ?? "You"} are on the clock. ${secondsLeft ?? room.settings.turnSeconds}s left.`,
+      });
+    }
+  }, [canAct, currentTurnName, lastNotifiedTurnStart, notificationPermission, room, secondsLeft]);
+
   const persistIdentity = (nextPlayerId: string, nextName: string) => {
     setPlayerId(nextPlayerId);
     localStorage.setItem(roomStorageKey(code), JSON.stringify({ playerId: nextPlayerId, name: nextName }));
+  };
+
+  const requestTurnNotifications = async () => {
+    if (typeof window === "undefined" || !("Notification" in window) || window.Notification.permission !== "default") {
+      setNotificationPermission(typeof window !== "undefined" && "Notification" in window ? window.Notification.permission : "unsupported");
+      return;
+    }
+
+    const permission = await window.Notification.requestPermission();
+    setNotificationPermission(permission);
   };
 
   const postAction = async (path: string, body: Record<string, unknown>) => {
@@ -295,27 +380,27 @@ export function RoomClient({ code }: RoomClientProps) {
 
   if (canJoinSeat) {
     return (
-      <div className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 px-6 py-10 text-white">
+      <div className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 px-4 py-8 text-white sm:px-6">
         <Link href="/" className="text-sm text-white/55 transition hover:text-white">
           ← Back
         </Link>
-        <div className="rounded-[2rem] border border-white/10 bg-white/6 p-6 backdrop-blur">
-          <div className="text-sm uppercase tracking-[0.25em] text-emerald-200">Room {code}</div>
+        <div className="rounded-xl border border-white/10 bg-white/6 p-5 backdrop-blur">
+          <div className="text-sm uppercase tracking-[0.24em] text-emerald-200">Room {code}</div>
           <h1 className="mt-3 text-3xl font-semibold">Take a seat at the table</h1>
-          <p className="mt-3 leading-7 text-white/65">The room still has open seats. Join now, or just copy the invite link and share it.</p>
+          <p className="mt-3 leading-7 text-white/65">The room still has open seats. Join now, or keep the room open as an observer later if the hand starts before you sit down.</p>
           <div className="mt-6 space-y-4">
             <input
               value={joinName}
               onChange={(event) => setJoinName(event.target.value)}
               placeholder="Your name"
-              className="w-full rounded-2xl border border-white/10 bg-black/20 px-4 py-3 outline-none placeholder:text-white/30 focus:border-emerald-300/60"
+              className="w-full rounded-md border border-white/10 bg-black/20 px-4 py-3 outline-none placeholder:text-white/30 focus:border-emerald-300/60"
             />
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => void postAction(`/api/rooms/${code}/join`, { name: joinName.trim() || "Player", playerId })}
                 disabled={isBusy}
-                className="rounded-2xl bg-emerald-400 px-5 py-3 font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md bg-emerald-400 px-5 py-3 font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isBusy ? "Joining…" : "Join room"}
               </button>
@@ -326,7 +411,7 @@ export function RoomClient({ code }: RoomClientProps) {
                     void navigator.clipboard.writeText(inviteLink);
                   }
                 }}
-                className="rounded-2xl border border-white/15 px-5 py-3 text-white/80 transition hover:bg-white/8"
+                className="rounded-md border border-white/15 px-5 py-3 text-white/80 transition hover:bg-white/8"
               >
                 Copy invite link
               </button>
@@ -339,22 +424,28 @@ export function RoomClient({ code }: RoomClientProps) {
   }
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 px-4 py-4 text-white sm:px-6 lg:px-8">
-      <header className="rounded-[2rem] border border-white/10 bg-white/6 px-5 py-4 backdrop-blur">
+    <div className="mx-auto flex min-h-screen max-w-[1600px] flex-col gap-4 px-3 py-3 text-white sm:px-4 lg:px-6">
+      <header className="rounded-xl border border-white/10 bg-white/6 px-4 py-4 backdrop-blur">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div className="space-y-2">
             <Link href="/" className="text-sm text-white/55 transition hover:text-white">
               ← Back to lobby maker
             </Link>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <div className="text-sm uppercase tracking-[0.28em] text-emerald-200">Room {code}</div>
-              <span className="rounded-full border border-white/12 bg-black/15 px-3 py-1 text-sm text-white/72">{statusText}</span>
-              {isObserver ? <span className="rounded-full bg-sky-400/15 px-3 py-1 text-sm text-sky-200">Observer mode</span> : null}
+              <span className="rounded-md border border-white/12 bg-black/15 px-3 py-1 text-sm text-white/72">{statusText}</span>
+              {isObserver ? <span className="rounded-md bg-sky-400/15 px-3 py-1 text-sm text-sky-200">Observer mode</span> : null}
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight">Southern Tiến Lên virtual table</h1>
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Southern Tiến Lên virtual table</h1>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-white/65">
+              <span className="rounded-md border border-white/10 bg-black/15 px-3 py-1">Players seated: {room.players.length}/4</span>
+              <span className="rounded-md border border-white/10 bg-black/15 px-3 py-1">Hand {room.handNumber}</span>
+              <span className="rounded-md border border-white/10 bg-black/15 px-3 py-1">Current requirement: {comboTypeLabel(room.currentTrick?.combo ?? null)}</span>
+              {currentTurnName ? <span className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-3 py-1 text-emerald-200">On the clock: {currentTurnName}{secondsLeft !== null ? ` · ${secondsLeft}s` : ""}</span> : null}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -362,16 +453,28 @@ export function RoomClient({ code }: RoomClientProps) {
                   void navigator.clipboard.writeText(inviteLink);
                 }
               }}
-              className="rounded-full border border-white/15 px-4 py-2 text-sm text-white/80 transition hover:bg-white/8"
+              className="rounded-md border border-white/15 px-4 py-2 text-sm text-white/80 transition hover:bg-white/8"
             >
               Copy invite link
             </button>
+            {viewerHasSeat && notificationPermission === "default" ? (
+              <button
+                type="button"
+                onClick={() => void requestTurnNotifications()}
+                className="rounded-md border border-white/15 px-4 py-2 text-sm text-white/80 transition hover:bg-white/8"
+              >
+                Enable turn alerts
+              </button>
+            ) : null}
+            {viewerHasSeat && notificationPermission === "denied" ? (
+              <span className="rounded-md border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-sm text-amber-100">Turn alerts blocked in browser</span>
+            ) : null}
             {room.hostPlayerId === playerId ? (
               <button
                 type="button"
                 onClick={() => void postAction(`/api/rooms/${code}/start`, { playerId })}
-                disabled={isBusy || room.players.length !== 4 || room.status === "active"}
-                className="rounded-full bg-emerald-400 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
+                disabled={isBusy || room.players.length < 2 || room.status === "active"}
+                className="rounded-md bg-emerald-400 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {room.status === "finished" ? "Deal next hand" : "Start hand"}
               </button>
@@ -380,13 +483,13 @@ export function RoomClient({ code }: RoomClientProps) {
         </div>
       </header>
 
-      {error ? <div className="rounded-2xl border border-rose-300/25 bg-rose-400/10 px-4 py-3 text-sm text-rose-100">{error}</div> : null}
+      {error ? <div className="rounded-md border border-rose-300/25 bg-rose-400/10 px-4 py-3 text-sm text-rose-100">{error}</div> : null}
 
-      <section className={`grid gap-4 ${asideOpen ? "xl:grid-cols-[minmax(0,1fr)_24rem]" : "xl:grid-cols-[minmax(0,1fr)_4rem]"}`}>
+      <section className={`grid gap-4 ${asideOpen ? "xl:grid-cols-[minmax(0,1fr)_22rem]" : "xl:grid-cols-[minmax(0,1fr)_3.5rem]"}`}>
         <main className="space-y-4">
-          <div className="relative overflow-hidden rounded-[2.5rem] border border-[#5f3b20]/50 bg-[radial-gradient(circle_at_top,rgba(255,222,173,0.12),transparent_30%),linear-gradient(180deg,#6f4c2d_0%,#3a2414_100%)] p-4 shadow-[0_40px_120px_rgba(0,0,0,0.42)] sm:p-6">
-            <div className="pointer-events-none absolute inset-6 rounded-[999px] border border-black/15 opacity-80 shadow-[inset_0_10px_30px_rgba(255,255,255,0.04)]" />
-            <div className="relative h-[520px] rounded-[999px] border border-emerald-300/20 bg-[radial-gradient(circle_at_center,rgba(26,122,88,0.9)_0%,rgba(8,49,37,0.96)_68%,rgba(5,26,20,1)_100%)] shadow-[inset_0_18px_70px_rgba(255,255,255,0.1),0_30px_70px_rgba(0,0,0,0.45)] sm:h-[620px]">
+          <div className="relative overflow-hidden rounded-xl border border-[#5f3b20]/50 bg-[radial-gradient(circle_at_top,rgba(255,222,173,0.12),transparent_30%),linear-gradient(180deg,#6f4c2d_0%,#3a2414_100%)] p-2 shadow-[0_32px_96px_rgba(0,0,0,0.42)] sm:p-4">
+            <div className="pointer-events-none absolute inset-3 rounded-[999px] border border-black/15 opacity-80 shadow-[inset_0_10px_30px_rgba(255,255,255,0.04)]" />
+            <div className="relative h-[480px] rounded-[999px] border border-emerald-300/20 bg-[radial-gradient(circle_at_center,rgba(26,122,88,0.9)_0%,rgba(8,49,37,0.96)_68%,rgba(5,26,20,1)_100%)] shadow-[inset_0_18px_70px_rgba(255,255,255,0.1),0_30px_70px_rgba(0,0,0,0.45)] sm:h-[560px] lg:h-[620px]">
               <div className="absolute inset-0 rounded-[999px] bg-[radial-gradient(circle_at_center,transparent_40%,rgba(0,0,0,0.28)_100%)]" />
 
               {room.players.map((player) => (
@@ -396,22 +499,19 @@ export function RoomClient({ code }: RoomClientProps) {
                   room={room}
                   viewerPlayerId={playerId}
                   seatPosition={visualSeatPosition(player.seat, anchorSeat)}
+                  nowMs={nowMs}
                 />
               ))}
 
-              <div className={`absolute left-1/2 top-1/2 w-[min(92%,38rem)] -translate-x-1/2 -translate-y-1/2 rounded-[2rem] border border-white/10 bg-slate-950/34 px-6 py-7 text-center backdrop-blur ${tableHasTwo ? "table-two-glow" : ""}`}>
+              <div className={`absolute left-1/2 top-1/2 w-[min(94%,34rem)] -translate-x-1/2 -translate-y-1/2 border border-white/10 bg-slate-950/35 px-4 py-5 text-center backdrop-blur sm:px-6 sm:py-6 ${tableHasTwo ? "table-two-glow" : ""}`} style={{ borderRadius: 14 }}>
                 <div className="text-xs uppercase tracking-[0.34em] text-white/40">Current table</div>
-                <h2 className="mt-3 text-2xl font-semibold text-white">{comboLabel(room.currentTrick?.combo ?? null)}</h2>
-                <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-white/60">
-                  <span className="rounded-full border border-white/10 bg-white/6 px-3 py-1">Hand {room.handNumber}</span>
-                  {room.turnPlayerId ? (
-                    <span className="rounded-full border border-white/10 bg-white/6 px-3 py-1">
-                      Turn: {room.players.find((player) => player.id === room.turnPlayerId)?.name}
-                    </span>
-                  ) : null}
+                <h2 className="mt-2 text-xl font-semibold text-white sm:text-2xl">{comboLabel(room.currentTrick?.combo ?? null)}</h2>
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-sm text-white/60">
+                  <span className="rounded-md border border-white/10 bg-white/6 px-3 py-1">Requirement: {comboTypeLabel(room.currentTrick?.combo ?? null)}</span>
+                  {currentTurnName ? <span className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-3 py-1 text-emerald-200">Turn: {currentTurnName}{secondsLeft !== null ? ` · ${secondsLeft}s` : ""}</span> : null}
                 </div>
 
-                <div className="mt-6 flex min-h-36 flex-wrap items-center justify-center gap-3 sm:min-h-44">
+                <div className="mt-5 flex min-h-28 flex-wrap items-center justify-center gap-2 sm:min-h-40 sm:gap-3">
                   {room.currentTrick?.cards.length ? (
                     room.currentTrick.cards.map((cardId, index) => (
                       <Image
@@ -421,14 +521,14 @@ export function RoomClient({ code }: RoomClientProps) {
                         width={102}
                         height={144}
                         unoptimized
-                        className={`table-play-card h-28 w-20 rounded-xl object-cover shadow-2xl sm:h-36 sm:w-[6.4rem] ${
+                        className={`table-play-card h-24 w-[68px] object-cover shadow-2xl sm:h-36 sm:w-[6.4rem] ${
                           activeEffect?.type === "chop-two" ? "chop-shake" : ""
                         }`}
-                        style={{ animationDelay: `${index * 80}ms` }}
+                        style={{ animationDelay: `${index * 80}ms`, borderRadius: 4 }}
                       />
                     ))
                   ) : (
-                    <div className="rounded-3xl border border-dashed border-white/12 px-6 py-5 text-sm text-white/45">
+                    <div className="rounded-md border border-dashed border-white/12 px-6 py-5 text-sm text-white/45">
                       Empty table. Whoever won the last pile leads the next one.
                     </div>
                   )}
@@ -453,15 +553,15 @@ export function RoomClient({ code }: RoomClientProps) {
             </div>
           </div>
 
-          <div className="rounded-[2rem] border border-white/10 bg-white/6 p-4 shadow-[0_24px_80px_rgba(0,0,0,0.28)] backdrop-blur sm:p-5">
+          <div className="rounded-xl border border-white/10 bg-white/6 p-4 shadow-[0_24px_80px_rgba(0,0,0,0.28)] backdrop-blur sm:p-5">
             <div className="flex flex-col gap-4 border-b border-white/10 pb-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <div className="text-sm uppercase tracking-[0.25em] text-white/35">Your hand</div>
                 <div className="mt-2 text-2xl font-semibold text-white">{viewerHasSeat ? `${orderedHand.length} cards` : "Observer seat"}</div>
                 <div className="mt-2 flex flex-wrap gap-2 text-sm text-white/60">
-                  <span className="rounded-full border border-white/10 bg-black/15 px-3 py-1.5">Selection: {selectionText}</span>
-                  {canAct ? <span className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-3 py-1.5 text-emerald-200">Your move</span> : null}
-                  {draggedCardId ? <span className="rounded-full border border-white/10 bg-black/15 px-3 py-1.5">Drag to reorder</span> : null}
+                  <span className="rounded-md border border-white/10 bg-black/15 px-3 py-1.5">Selection: {selectionText}</span>
+                  {canAct ? <span className="rounded-md border border-emerald-300/20 bg-emerald-400/10 px-3 py-1.5 text-emerald-200">Your move</span> : null}
+                  {draggedCardId ? <span className="rounded-md border border-white/10 bg-black/15 px-3 py-1.5">Drag to reorder</span> : null}
                 </div>
               </div>
 
@@ -471,7 +571,7 @@ export function RoomClient({ code }: RoomClientProps) {
                     type="button"
                     onClick={() => void postAction(`/api/rooms/${code}/play`, { playerId, cardIds: selectedCards })}
                     disabled={!canAct || !selectionCombo || isBusy}
-                    className="rounded-full bg-emerald-400 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="rounded-md bg-emerald-400 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     Play selected
                   </button>
@@ -479,7 +579,7 @@ export function RoomClient({ code }: RoomClientProps) {
                     type="button"
                     onClick={() => void postAction(`/api/rooms/${code}/pass`, { playerId })}
                     disabled={!canAct || !room.currentTrick || isBusy}
-                    className="rounded-full border border-white/15 px-4 py-2 text-sm text-white/85 transition hover:bg-white/8 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="rounded-md border border-white/15 px-4 py-2 text-sm text-white/85 transition hover:bg-white/8 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     Pass
                   </button>
@@ -489,21 +589,21 @@ export function RoomClient({ code }: RoomClientProps) {
                       setHandOrder(selfPlayer?.hand ?? []);
                       setSelectedCards([]);
                     }}
-                    className="rounded-full border border-white/15 px-4 py-2 text-sm text-white/70 transition hover:bg-white/8"
+                    className="rounded-md border border-white/15 px-4 py-2 text-sm text-white/70 transition hover:bg-white/8"
                   >
                     Reset hand order
                   </button>
                 </div>
               ) : (
-                <div className="rounded-full border border-white/10 bg-black/15 px-4 py-2 text-sm text-white/65">
+                <div className="rounded-md border border-white/10 bg-black/15 px-4 py-2 text-sm text-white/65">
                   You are watching this table as an observer.
                 </div>
               )}
             </div>
 
             {viewerHasSeat ? (
-              <div className="mt-5 overflow-x-auto pb-3">
-                <div className="flex min-w-max items-end gap-2 pr-4 sm:gap-3">
+              <div className="mt-5 overflow-x-auto overflow-y-visible px-1 pt-6 pb-4">
+                <div className="flex min-w-max items-end pr-12">
                   {orderedHand.map((cardId, index) => {
                     const selected = selectedCards.includes(cardId);
 
@@ -527,10 +627,8 @@ export function RoomClient({ code }: RoomClientProps) {
                             current.includes(cardId) ? current.filter((entry) => entry !== cardId) : [...current, cardId],
                           );
                         }}
-                        className={`group relative shrink-0 rounded-[1.35rem] p-1 transition duration-200 ${
-                          selected ? "-translate-y-4 rotate-[-2deg]" : "hover:-translate-y-2"
-                        } ${draggedCardId === cardId ? "opacity-40" : "opacity-100"}`}
-                        style={{ marginLeft: index === 0 ? 0 : -18 }}
+                        className={`group relative shrink-0 p-1 transition duration-200 ${draggedCardId === cardId ? "opacity-40" : "opacity-100"}`}
+                        style={handFanStyle(index, orderedHand.length, selected)}
                       >
                         <Image
                           src={cardImageUrl(cardId)}
@@ -538,11 +636,12 @@ export function RoomClient({ code }: RoomClientProps) {
                           width={128}
                           height={176}
                           unoptimized
-                          className={`h-44 w-32 rounded-[1rem] object-cover shadow-[0_18px_40px_rgba(0,0,0,0.45)] transition ${
-                            selected ? "ring-4 ring-emerald-300/60" : "group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.5)]"
+                          className={`h-36 w-24 object-cover shadow-[0_18px_40px_rgba(0,0,0,0.45)] transition sm:h-44 sm:w-32 ${
+                            selected ? "ring-3 ring-emerald-300/60" : "group-hover:-translate-y-1 group-hover:shadow-[0_22px_50px_rgba(0,0,0,0.5)]"
                           }`}
+                          style={{ borderRadius: 4 }}
                         />
-                        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-white/12 bg-slate-950/90 px-3 py-1 text-[11px] uppercase tracking-[0.25em] text-white/60">
+                        <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-md border border-white/12 bg-slate-950/90 px-2 py-1 text-[10px] uppercase tracking-[0.22em] text-white/60 sm:text-[11px]">
                           Drag
                         </span>
                       </button>
@@ -551,70 +650,145 @@ export function RoomClient({ code }: RoomClientProps) {
                 </div>
               </div>
             ) : (
-              <div className="mt-5 rounded-3xl border border-dashed border-white/10 px-5 py-6 text-sm text-white/50">
-                Observers cannot see a private hand, but can watch the table, the turn flow, and the funny 2 animations.
+              <div className="mt-5 rounded-md border border-dashed border-white/10 px-5 py-6 text-sm text-white/50">
+                Observers cannot see a private hand, but can watch the table, turn flow, played-card history, and the funny 2 animations.
               </div>
             )}
           </div>
         </main>
 
-        <aside className={`rounded-[2rem] border border-white/10 bg-white/6 backdrop-blur transition-all duration-300 ${asideOpen ? "p-4" : "flex items-start justify-center p-2"}`}>
+        <aside className={`rounded-xl border border-white/10 bg-white/6 backdrop-blur transition-all duration-300 ${asideOpen ? "p-4" : "flex items-start justify-center p-2"}`}>
           {asideOpen ? (
             <div className="flex h-full flex-col gap-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="text-sm uppercase tracking-[0.25em] text-white/35">Table tools</div>
-                  <div className="mt-1 text-lg font-semibold text-white">Rules, settings, and logs</div>
+                  <div className="mt-1 text-lg font-semibold text-white">Rules, settings, logs</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setAsideOpen(false)}
-                  className="rounded-full border border-white/15 px-3 py-2 text-sm text-white/75 transition hover:bg-white/8"
+                  className="rounded-md border border-white/15 px-3 py-2 text-sm text-white/75 transition hover:bg-white/8"
                 >
                   Collapse
                 </button>
               </div>
 
               {room.hostPlayerId === playerId ? (
-                <div className="rounded-[1.5rem] border border-white/10 bg-black/20 p-4">
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                   <div className="text-xs uppercase tracking-[0.25em] text-emerald-200">Host settings</div>
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-medium text-white">Show card counts</div>
-                      <div className="text-sm text-white/55">Toggle whether players can see opponent card counts around the table.</div>
+                  <div className="mt-3 space-y-3 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="font-medium text-white">Show card counts</div>
+                        <div className="text-white/55">Show or hide opponent card counts.</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void postAction(`/api/rooms/${code}/settings`, { playerId, showCardCounts: !room.settings.showCardCounts })}
+                        className={`rounded-md px-3 py-2 font-semibold transition ${
+                          room.settings.showCardCounts
+                            ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                            : "border border-white/15 bg-transparent text-white/85 hover:bg-white/8"
+                        }`}
+                      >
+                        {room.settings.showCardCounts ? "On" : "Off"}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void postAction(`/api/rooms/${code}/settings`, { playerId, showCardCounts: !room.settings.showCardCounts })}
-                      className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                        room.settings.showCardCounts
-                          ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
-                          : "border border-white/15 bg-transparent text-white/85 hover:bg-white/8"
-                      }`}
-                    >
-                      {room.settings.showCardCounts ? "On" : "Off"}
-                    </button>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <div className="font-medium text-white">Show all played cards</div>
+                        <div className="text-white/55">Let everyone inspect the per-play history for the current hand.</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void postAction(`/api/rooms/${code}/settings`, { playerId, showPlayedCards: !room.settings.showPlayedCards })}
+                        className={`rounded-md px-3 py-2 font-semibold transition ${
+                          room.settings.showPlayedCards
+                            ? "bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                            : "border border-white/15 bg-transparent text-white/85 hover:bg-white/8"
+                        }`}
+                      >
+                        {room.settings.showPlayedCards ? "On" : "Off"}
+                      </button>
+                    </div>
+
+                    <div>
+                      <div className="font-medium text-white">Turn timeout</div>
+                      <div className="mt-1 text-white/55">Default 20s. The table auto-passes on live piles, and auto-opens the lowest legal lead if someone times out on an empty table.</div>
+                      <div className="mt-3 flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={5}
+                          max={120}
+                          value={turnSecondsInput}
+                          onChange={(event) => setTurnSecondsInput(event.target.value)}
+                          className="w-24 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-white outline-none focus:border-emerald-300/60"
+                        />
+                        <span className="text-white/55">seconds</span>
+                        <button
+                          type="button"
+                          onClick={() => void postAction(`/api/rooms/${code}/settings`, { playerId, turnSeconds: Number(turnSecondsInput) || room.settings.turnSeconds })}
+                          className="rounded-md bg-emerald-400 px-3 py-2 font-semibold text-slate-950 transition hover:bg-emerald-300"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               ) : null}
 
-              <div className="rounded-[1.5rem] border border-white/10 bg-black/20 p-4">
+              <div className="rounded-lg border border-white/10 bg-black/20 p-4">
                 <div className="text-xs uppercase tracking-[0.25em] text-white/35">Rules in this build</div>
-                <ul className="mt-4 space-y-3 text-sm leading-7 text-white/72">
+                <ul className="mt-4 space-y-2 text-sm leading-7 text-white/72">
                   <li>• The table keeps going until only one player is left standing.</li>
                   <li>• Whoever wins the last pile leads the next pile.</li>
                   <li>• Mixed-suit straights are allowed, and 2 cannot appear in them.</li>
                   <li>• Singles, pairs, triples, quads, straights, and double straights are legal.</li>
                   <li>• A single 2 can be chopped by any quad or any 3-pair+ double straight.</li>
-                  <li>• Two 2s need 4 pairs in sequence, and three 2s need 5 pairs in sequence.</li>
+                  <li>• Rooms can start with 2, 3, or 4 seated players.</li>
                 </ul>
               </div>
 
-              <div className="min-h-0 flex-1 rounded-[1.5rem] border border-white/10 bg-black/20 p-4">
+              {room.settings.showPlayedCards ? (
+                <div className="rounded-lg border border-white/10 bg-black/20 p-4">
+                  <div className="text-xs uppercase tracking-[0.25em] text-white/35">Played-card history</div>
+                  <div className="mt-4 max-h-72 space-y-3 overflow-y-auto pr-1">
+                    {room.playedHistory.length ? (
+                      room.playedHistory.map((entry) => (
+                        <div key={entry.id} className="rounded-md border border-white/8 bg-white/6 px-3 py-3">
+                          <div className="text-sm font-medium text-white">{entry.byPlayerName}</div>
+                          <div className="text-xs uppercase tracking-[0.2em] text-white/45">{comboTypeLabel(entry.combo)} · Hand {entry.handNumber}</div>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {cardMiniStack(entry.cards).map((cardId) => (
+                              <Image
+                                key={`${entry.id}-${cardId}`}
+                                src={cardImageUrl(cardId)}
+                                alt={cardLabel(cardId)}
+                                width={48}
+                                height={68}
+                                unoptimized
+                                className="h-16 w-11 object-cover shadow-md"
+                                style={{ borderRadius: 4 }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-sm text-white/45">No plays have been recorded in this hand yet.</div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="min-h-0 flex-1 rounded-lg border border-white/10 bg-black/20 p-4">
                 <div className="text-xs uppercase tracking-[0.25em] text-white/35">Activity log</div>
-                <div className="mt-4 space-y-3 overflow-y-auto pr-1 text-sm text-white/70">
+                <div className="mt-4 max-h-72 space-y-3 overflow-y-auto pr-1 text-sm text-white/70">
                   {room.log.map((entry, index) => (
-                    <div key={`${entry}-${index}`} className="rounded-2xl border border-white/8 bg-white/6 px-4 py-3">
+                    <div key={`${entry}-${index}`} className="rounded-md border border-white/8 bg-white/6 px-4 py-3">
                       {entry}
                     </div>
                   ))}
@@ -625,7 +799,7 @@ export function RoomClient({ code }: RoomClientProps) {
             <button
               type="button"
               onClick={() => setAsideOpen(true)}
-              className="flex h-full min-h-28 items-center justify-center rounded-[1.5rem] border border-white/12 bg-black/20 px-3 text-xs uppercase tracking-[0.34em] text-white/65 transition hover:bg-white/8 [writing-mode:vertical-rl]"
+              className="flex h-full min-h-28 items-center justify-center rounded-md border border-white/12 bg-black/20 px-3 text-xs uppercase tracking-[0.34em] text-white/65 transition hover:bg-white/8 [writing-mode:vertical-rl]"
             >
               Open panel
             </button>

@@ -24,8 +24,8 @@ export async function POST(request: Request, context: RouteContext<"/api/rooms/[
         throw new Error("Finish the current hand before dealing a new one.");
       }
 
-      if (room.players.length !== 4) {
-        throw new Error("Southern Tiến Lên needs 4 players in this build.");
+      if (room.players.length < 2) {
+        throw new Error("Need at least 2 players to start.");
       }
 
       return {
