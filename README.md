@@ -14,7 +14,7 @@ A 4-player multiplayer Tiến Lên Miền Nam web app built with Next.js and Typ
 - Manually reorder your hand with drag-and-drop
 - Local vector-playing-cards artwork for hand and table cards
 - Collapsible side panel so the table stays center stage
-- Room state stored in Vercel Blob
+- Room state stored in Supabase
 - Ready for GitHub + Vercel deployment
 
 ## Rules implemented
@@ -44,7 +44,15 @@ npm run dev
 
 This app expects:
 
-- `BLOB_READ_WRITE_TOKEN` from a Vercel Blob store
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY`
+
+Apply database migrations with:
+
+```bash
+npm run db:push
+```
 
 Then deploy with Vercel.
 

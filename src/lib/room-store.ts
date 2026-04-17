@@ -1,22 +1,22 @@
-import { BlobNotFoundError, del, get, head, list, put } from "@vercel/blob";
-
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { makeRoomSummary, normalizeRoomState, resolveExpiredTurn, type RoomState, type RoomSummary } from "@/lib/tien-len";
 
-const ROOM_PREFIX = "rooms/";
 const ROOM_EXPIRY_MS = {
   lobby: 1000 * 60 * 60 * 6,
   active: 1000 * 60 * 60 * 24,
   finished: 1000 * 60 * 60 * 3,
 } as const;
 
-function ensureToken() {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    throw new Error("Missing BLOB_READ_WRITE_TOKEN. Create a Vercel Blob store and add its read/write token.");
-  }
-}
+type RoomRow = {
+  code: string;
+  state: RoomState;
+  created_at: string;
+  updated_at: string;
+};
 
-function roomPath(code: string) {
-  return `${ROOM_PREFIX}${code.toUpperCase()}.json`;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function getSupabase(): any {
+  return getSupabaseAdminClient();
 }
 
 function roomExpiryMs(room: RoomState) {
@@ -27,50 +27,58 @@ function isExpiredRoom(room: RoomState, now = Date.now()) {
   return Date.parse(room.updatedAt) + roomExpiryMs(room) <= now;
 }
 
-async function deleteRoomPath(pathname: string) {
-  ensureToken();
-  await del(pathname, { token: process.env.BLOB_READ_WRITE_TOKEN });
+function rowToRoom(row: RoomRow): RoomState {
+  return normalizeRoomState({
+    ...row.state,
+    code: row.code.toUpperCase(),
+    createdAt: row.state?.createdAt ?? row.created_at,
+    updatedAt: row.updated_at,
+  });
+}
+
+async function deleteRooms(codes: string[]) {
+  if (!codes.length) {
+    return;
+  }
+
+  const supabase = getSupabase();
+  const { error } = await supabase.from("game_rooms").delete().in("code", codes.map((code) => code.toUpperCase()));
+  if (error) {
+    throw new Error(error.message);
+  }
 }
 
 export async function roomExists(code: string) {
-  ensureToken();
+  const supabase = getSupabase();
+  const { data, error } = await supabase.from("game_rooms").select("code").eq("code", code.toUpperCase()).maybeSingle();
 
-  try {
-    await head(roomPath(code), { token: process.env.BLOB_READ_WRITE_TOKEN });
-    return true;
-  } catch (error) {
-    if (error instanceof BlobNotFoundError) {
-      return false;
-    }
-
-    throw error;
+  if (error) {
+    throw new Error(error.message);
   }
+
+  return Boolean(data);
 }
 
 export async function readRoom(code: string) {
-  ensureToken();
+  const supabase = getSupabase();
+  const { data, error } = await supabase.from("game_rooms").select("code, state, created_at, updated_at").eq("code", code.toUpperCase()).maybeSingle();
 
-  const path = roomPath(code);
-  const result = await get(path, {
-    access: "private",
-    useCache: false,
-    token: process.env.BLOB_READ_WRITE_TOKEN,
-  });
+  if (error) {
+    throw new Error(error.message);
+  }
 
-  if (!result || result.statusCode !== 200) {
+  if (!data) {
     return null;
   }
 
-  const json = await new Response(result.stream).text();
-  const parsed = JSON.parse(json) as RoomState;
-  const hydrated = normalizeRoomState(parsed);
+  const hydrated = rowToRoom(data as RoomRow);
   if (isExpiredRoom(hydrated)) {
-    await deleteRoomPath(path);
+    await deleteRooms([hydrated.code]);
     return null;
   }
 
   const normalized = resolveExpiredTurn(hydrated);
-  if (JSON.stringify(normalized) !== JSON.stringify(parsed)) {
+  if (JSON.stringify(normalized) !== JSON.stringify(hydrated)) {
     return writeRoom(normalized);
   }
 
@@ -78,7 +86,7 @@ export async function readRoom(code: string) {
 }
 
 export async function writeRoom(room: RoomState) {
-  ensureToken();
+  const supabase = getSupabase();
 
   const updatedRoom = {
     ...room,
@@ -86,14 +94,24 @@ export async function writeRoom(room: RoomState) {
     updatedAt: new Date().toISOString(),
   } satisfies RoomState;
 
-  await put(roomPath(updatedRoom.code), JSON.stringify(updatedRoom, null, 2), {
-    access: "private",
-    allowOverwrite: true,
-    contentType: "application/json",
-    token: process.env.BLOB_READ_WRITE_TOKEN,
-  });
+  const payload = {
+    code: updatedRoom.code,
+    state: updatedRoom,
+    created_at: updatedRoom.createdAt,
+    updated_at: updatedRoom.updatedAt,
+  };
 
-  return updatedRoom;
+  const { data, error } = await supabase
+    .from("game_rooms")
+    .upsert(payload, { onConflict: "code" })
+    .select("code, state, created_at, updated_at")
+    .single();
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return rowToRoom(data as RoomRow);
 }
 
 export async function withRoomMutation<T>(
@@ -115,28 +133,25 @@ export async function withRoomMutation<T>(
 }
 
 export async function listRooms(): Promise<RoomSummary[]> {
-  ensureToken();
+  const supabase = getSupabase();
+  const { data, error } = await supabase
+    .from("game_rooms")
+    .select("code, state, created_at, updated_at")
+    .order("updated_at", { ascending: false })
+    .limit(200);
 
-  const rooms: RoomSummary[] = [];
-  let cursor: string | undefined;
+  if (error) {
+    throw new Error(error.message);
+  }
 
-  do {
-    const result = await list({
-      prefix: ROOM_PREFIX,
-      cursor,
-      limit: 200,
-      token: process.env.BLOB_READ_WRITE_TOKEN,
-    });
+  const rooms: RoomState[] = (data ?? []).map((row: unknown) => rowToRoom(row as RoomRow));
+  const expiredCodes = rooms.filter((room) => isExpiredRoom(room)).map((room) => room.code);
+  if (expiredCodes.length) {
+    await deleteRooms(expiredCodes);
+  }
 
-    for (const blob of result.blobs) {
-      const room = await readRoom(blob.pathname.replace(/^rooms\//, "").replace(/\.json$/, ""));
-      if (room) {
-        rooms.push(makeRoomSummary(room));
-      }
-    }
-
-    cursor = result.hasMore ? result.cursor : undefined;
-  } while (cursor);
-
-  return rooms.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
+  return rooms
+    .filter((room) => !expiredCodes.includes(room.code))
+    .map((room) => makeRoomSummary(room))
+    .sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
 }
