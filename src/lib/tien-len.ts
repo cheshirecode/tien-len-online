@@ -25,6 +25,7 @@ export type RoomEffect = {
   type: RoomEffectType;
   actorName: string;
   message: string;
+  createdAt: string;
 };
 
 export type Card = {
@@ -410,6 +411,18 @@ function buildEffect(type: RoomEffectType, actorName: string, message: string): 
     type,
     actorName,
     message,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function normalizeRoomEffect(effect: RoomEffect | null | undefined, fallbackCreatedAt: string): RoomEffect | null {
+  if (!effect) {
+    return null;
+  }
+
+  return {
+    ...effect,
+    createdAt: effect.createdAt ?? fallbackCreatedAt,
   };
 }
 
@@ -846,7 +859,7 @@ export function normalizeRoomState(room: RoomState): RoomState {
     handNumber: room.handNumber ?? 0,
     log: room.log ?? [],
     settings: normalizedSettings,
-    lastEffect: room.lastEffect ?? null,
+    lastEffect: normalizeRoomEffect(room.lastEffect, room.updatedAt ?? room.createdAt ?? new Date(0).toISOString()),
     playedHistory: room.playedHistory ?? [],
     players: (room.players ?? []).map((player) => ({
       ...player,

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   cardBackImageUrl,
@@ -27,6 +27,23 @@ type RoomClientProps = {
 };
 
 type SeatPosition = "bottom" | "right" | "top" | "left";
+type AudioEngine = {
+  context: AudioContext;
+  masterGain: GainNode;
+};
+
+type SfxPreferences = {
+  enabled: boolean;
+  volume: number;
+};
+
+type WindowWithWebkitAudio = Window & {
+  webkitAudioContext?: typeof AudioContext;
+};
+
+const DEFAULT_SFX_VOLUME = 0.42;
+const SFX_STORAGE_KEY = "tien-len:sfx";
+const STALE_EFFECT_GRACE_MS = 1000;
 
 const seatPositionClasses: Record<SeatPosition, string> = {
   bottom: "left-1/2 bottom-2 w-[min(24rem,calc(100%-1rem))] -translate-x-1/2 sm:bottom-3",
@@ -67,6 +84,217 @@ function effectEmoji(effect: RoomEffect) {
 
 function effectTitle(effect: RoomEffect) {
   return effect.type === "chop-two" ? "CHẶT HEO!" : "HEO LÊN BÀN!";
+}
+
+function effectKicker(effect: RoomEffect) {
+  return effect.type === "chop-two" ? "Counter special" : "Special move";
+}
+
+function clampSfxVolume(value: number) {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_SFX_VOLUME;
+  }
+
+  return Math.min(0.8, Math.max(0, value));
+}
+
+function getAudioContextConstructor() {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  return window.AudioContext ?? (window as WindowWithWebkitAudio).webkitAudioContext ?? null;
+}
+
+function readStoredSfxPreferences(): SfxPreferences {
+  if (typeof window === "undefined") {
+    return { enabled: false, volume: DEFAULT_SFX_VOLUME };
+  }
+
+  try {
+    const raw = window.localStorage.getItem(SFX_STORAGE_KEY);
+    if (!raw) {
+      return { enabled: false, volume: DEFAULT_SFX_VOLUME };
+    }
+
+    const parsed = JSON.parse(raw) as Partial<SfxPreferences>;
+    return {
+      enabled: Boolean(parsed.enabled),
+      volume: clampSfxVolume(Number(parsed.volume ?? DEFAULT_SFX_VOLUME)),
+    };
+  } catch {
+    window.localStorage.removeItem(SFX_STORAGE_KEY);
+    return { enabled: false, volume: DEFAULT_SFX_VOLUME };
+  }
+}
+
+function persistSfxPreferences(preferences: SfxPreferences) {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  window.localStorage.setItem(
+    SFX_STORAGE_KEY,
+    JSON.stringify({
+      enabled: preferences.enabled,
+      volume: clampSfxVolume(preferences.volume),
+    }),
+  );
+}
+
+function scheduleTone(
+  context: AudioContext,
+  destination: AudioNode,
+  options: {
+    type?: OscillatorType;
+    start: number;
+    duration: number;
+    gain: number;
+    attack?: number;
+    frequencyStart: number;
+    frequencyEnd?: number;
+  },
+) {
+  const oscillator = context.createOscillator();
+  const gainNode = context.createGain();
+  const attack = options.attack ?? 0.018;
+  const end = options.start + options.duration;
+
+  oscillator.type = options.type ?? "sine";
+  oscillator.frequency.setValueAtTime(options.frequencyStart, options.start);
+  if (options.frequencyEnd) {
+    oscillator.frequency.exponentialRampToValueAtTime(options.frequencyEnd, end);
+  }
+
+  gainNode.gain.setValueAtTime(0.0001, options.start);
+  gainNode.gain.linearRampToValueAtTime(options.gain, options.start + attack);
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
+
+  oscillator.connect(gainNode);
+  gainNode.connect(destination);
+  oscillator.start(options.start);
+  oscillator.stop(end + 0.04);
+}
+
+function scheduleNoise(
+  context: AudioContext,
+  destination: AudioNode,
+  options: {
+    start: number;
+    duration: number;
+    gain: number;
+    filterFrequency: number;
+    filterType: BiquadFilterType;
+    crackle?: boolean;
+  },
+) {
+  const frameCount = Math.max(1, Math.floor(context.sampleRate * options.duration));
+  const buffer = context.createBuffer(1, frameCount, context.sampleRate);
+  const data = buffer.getChannelData(0);
+
+  for (let index = 0; index < frameCount; index += 1) {
+    const random = Math.random() * 2 - 1;
+    data[index] = options.crackle && Math.random() < 0.74 ? random * 0.18 : random;
+  }
+
+  const source = context.createBufferSource();
+  const filter = context.createBiquadFilter();
+  const gainNode = context.createGain();
+  const end = options.start + options.duration;
+
+  source.buffer = buffer;
+  filter.type = options.filterType;
+  filter.frequency.setValueAtTime(options.filterFrequency, options.start);
+  filter.Q.setValueAtTime(0.8, options.start);
+
+  gainNode.gain.setValueAtTime(0.0001, options.start);
+  gainNode.gain.linearRampToValueAtTime(options.gain, options.start + 0.035);
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, end);
+
+  source.connect(filter);
+  filter.connect(gainNode);
+  gainNode.connect(destination);
+  source.start(options.start);
+  source.stop(end + 0.02);
+}
+
+function playSfxReady(engine: AudioEngine) {
+  const start = engine.context.currentTime + 0.02;
+  scheduleTone(engine.context, engine.masterGain, {
+    start,
+    duration: 0.18,
+    gain: 0.03,
+    frequencyStart: 523.25,
+    frequencyEnd: 783.99,
+  });
+}
+
+function playRankTwoSfx(effect: RoomEffect, engine: AudioEngine) {
+  const start = engine.context.currentTime + 0.02;
+
+  if (effect.type === "chop-two") {
+    scheduleTone(engine.context, engine.masterGain, {
+      type: "triangle",
+      start,
+      duration: 0.28,
+      gain: 0.055,
+      frequencyStart: 120,
+      frequencyEnd: 68,
+    });
+    scheduleNoise(engine.context, engine.masterGain, {
+      start: start + 0.03,
+      duration: 0.18,
+      gain: 0.026,
+      filterFrequency: 1600,
+      filterType: "bandpass",
+      crackle: true,
+    });
+    scheduleTone(engine.context, engine.masterGain, {
+      start: start + 0.16,
+      duration: 0.34,
+      gain: 0.022,
+      frequencyStart: 392,
+      frequencyEnd: 587.33,
+    });
+    scheduleTone(engine.context, engine.masterGain, {
+      start: start + 0.28,
+      duration: 0.38,
+      gain: 0.018,
+      frequencyStart: 493.88,
+      frequencyEnd: 739.99,
+    });
+    return;
+  }
+
+  scheduleNoise(engine.context, engine.masterGain, {
+    start,
+    duration: 0.42,
+    gain: 0.018,
+    filterFrequency: 1050,
+    filterType: "lowpass",
+  });
+  scheduleTone(engine.context, engine.masterGain, {
+    type: "triangle",
+    start: start + 0.02,
+    duration: 0.34,
+    gain: 0.03,
+    frequencyStart: 180,
+    frequencyEnd: 620,
+  });
+  scheduleTone(engine.context, engine.masterGain, {
+    start: start + 0.18,
+    duration: 0.5,
+    gain: 0.026,
+    frequencyStart: 523.25,
+    frequencyEnd: 783.99,
+  });
+  scheduleTone(engine.context, engine.masterGain, {
+    start: start + 0.25,
+    duration: 0.46,
+    gain: 0.018,
+    frequencyStart: 659.25,
+    frequencyEnd: 987.77,
+  });
 }
 
 function visualSeatPosition(playerSeat: number, anchorSeat: number): SeatPosition {
@@ -188,13 +416,22 @@ export function RoomClient({ code }: RoomClientProps) {
   const [isBusy, setIsBusy] = useState(false);
   const [asideOpen, setAsideOpen] = useState(false);
   const [activeEffect, setActiveEffect] = useState<RoomEffect | null>(null);
-  const [seenEffectId, setSeenEffectId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [turnSecondsInput, setTurnSecondsInput] = useState("20");
+  const [sfxEnabled, setSfxEnabled] = useState(false);
+  const [sfxVolume, setSfxVolume] = useState(DEFAULT_SFX_VOLUME);
+  const [sfxSupported, setSfxSupported] = useState(true);
+  const [sfxUnlocked, setSfxUnlocked] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
     typeof window !== "undefined" && "Notification" in window ? window.Notification.permission : "unsupported",
   );
   const [lastNotifiedTurnStart, setLastNotifiedTurnStart] = useState<string | null>(null);
+  const audioEngineRef = useRef<AudioEngine | null>(null);
+  const consumedEffectIdsRef = useRef<Set<string>>(new Set());
+  const effectsPrimedRef = useRef(false);
+  const effectMountedAtMsRef = useRef(Date.now());
+  const activeEffectTimerRef = useRef<number | null>(null);
 
   const selectionCombo = useMemo<Combination | null>(() => classifyCombination(selectedCards), [selectedCards]);
   const selfPlayer = room?.players.find((player) => player.id === playerId) ?? null;
@@ -215,6 +452,7 @@ export function RoomClient({ code }: RoomClientProps) {
   const tableHasTwo = Boolean(room?.currentTrick && comboContainsTwo(room.currentTrick.combo));
   const secondsLeft = formatCountdown(room?.turnDeadlineAt ?? null, nowMs);
   const currentTurnName = room?.turnPlayerId ? room.players.find((player) => player.id === room.turnPlayerId)?.name ?? "Unknown" : null;
+  const sfxButtonLabel = !sfxSupported ? "SFX unavailable" : sfxEnabled && sfxUnlocked ? "SFX on" : "Enable SFX";
 
   const loadRoom = useCallback(
     async (currentPlayerId: string | null) => {
@@ -232,10 +470,121 @@ export function RoomClient({ code }: RoomClientProps) {
     [code],
   );
 
+  const ensureAudioEngine = useCallback(async () => {
+    let engine = audioEngineRef.current;
+
+    if (!engine) {
+      const AudioContextConstructor = getAudioContextConstructor();
+      if (!AudioContextConstructor) {
+        setSfxSupported(false);
+        setSfxUnlocked(false);
+        return null;
+      }
+
+      const context = new AudioContextConstructor();
+      const masterGain = context.createGain();
+      masterGain.gain.value = sfxVolume;
+      masterGain.connect(context.destination);
+      engine = { context, masterGain };
+      audioEngineRef.current = engine;
+    }
+
+    engine.masterGain.gain.setTargetAtTime(sfxVolume, engine.context.currentTime, 0.02);
+
+    if (engine.context.state === "suspended") {
+      await engine.context.resume();
+    }
+
+    const unlocked = engine.context.state === "running";
+    setSfxUnlocked(unlocked);
+    return unlocked ? engine : null;
+  }, [sfxVolume]);
+
+  const toggleSfx = useCallback(async () => {
+    if (sfxEnabled && sfxUnlocked) {
+      setSfxEnabled(false);
+      persistSfxPreferences({ enabled: false, volume: sfxVolume });
+      return;
+    }
+
+    const engine = await ensureAudioEngine();
+    if (!engine) {
+      return;
+    }
+
+    setSfxEnabled(true);
+    persistSfxPreferences({ enabled: true, volume: sfxVolume });
+    playSfxReady(engine);
+  }, [ensureAudioEngine, sfxEnabled, sfxUnlocked, sfxVolume]);
+
+  const handleSfxVolumeChange = (value: number) => {
+    const nextVolume = clampSfxVolume(value);
+    setSfxVolume(nextVolume);
+    persistSfxPreferences({ enabled: sfxEnabled, volume: nextVolume });
+
+    if (audioEngineRef.current) {
+      audioEngineRef.current.masterGain.gain.setTargetAtTime(nextVolume, audioEngineRef.current.context.currentTime, 0.02);
+    }
+  };
+
+  const playEffectSfx = useCallback(
+    (effect: RoomEffect) => {
+      const engine = audioEngineRef.current;
+      if (!sfxEnabled || !sfxUnlocked || !engine || engine.context.state !== "running") {
+        if (sfxEnabled && engine?.context.state === "suspended") {
+          setSfxUnlocked(false);
+        }
+        return;
+      }
+
+      engine.masterGain.gain.setTargetAtTime(sfxVolume, engine.context.currentTime, 0.02);
+      playRankTwoSfx(effect, engine);
+    },
+    [sfxEnabled, sfxUnlocked, sfxVolume],
+  );
+
   useEffect(() => {
     if (typeof window !== "undefined" && window.innerWidth >= 1280) {
       setAsideOpen(true);
     }
+  }, []);
+
+  useEffect(() => {
+    setSfxSupported(Boolean(getAudioContextConstructor()));
+    const preferences = readStoredSfxPreferences();
+    setSfxEnabled(preferences.enabled);
+    setSfxVolume(preferences.volume);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("matchMedia" in window)) {
+      return;
+    }
+
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setPrefersReducedMotion(query.matches);
+    updatePreference();
+    query.addEventListener("change", updatePreference);
+    return () => query.removeEventListener("change", updatePreference);
+  }, []);
+
+  useEffect(() => {
+    consumedEffectIdsRef.current.clear();
+    effectsPrimedRef.current = false;
+    effectMountedAtMsRef.current = Date.now();
+    if (activeEffectTimerRef.current) {
+      window.clearTimeout(activeEffectTimerRef.current);
+      activeEffectTimerRef.current = null;
+    }
+    setActiveEffect(null);
+  }, [code]);
+
+  useEffect(() => {
+    return () => {
+      if (activeEffectTimerRef.current) {
+        window.clearTimeout(activeEffectTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -291,15 +640,42 @@ export function RoomClient({ code }: RoomClientProps) {
   }, [selfPlayer?.hand]);
 
   useEffect(() => {
-    if (!room?.lastEffect || room.lastEffect.id === seenEffectId) {
+    if (!room) {
       return;
     }
 
-    setSeenEffectId(room.lastEffect.id);
-    setActiveEffect(room.lastEffect);
-    const timer = window.setTimeout(() => setActiveEffect(null), room.lastEffect.type === "chop-two" ? 3400 : 2600);
-    return () => window.clearTimeout(timer);
-  }, [room?.lastEffect, seenEffectId]);
+    const effect = room.lastEffect;
+    if (!effectsPrimedRef.current) {
+      effectsPrimedRef.current = true;
+      if (effect) {
+        consumedEffectIdsRef.current.add(effect.id);
+      }
+      return;
+    }
+
+    if (!effect || consumedEffectIdsRef.current.has(effect.id)) {
+      return;
+    }
+
+    consumedEffectIdsRef.current.add(effect.id);
+
+    const createdAtMs = Date.parse(effect.createdAt);
+    if (Number.isFinite(createdAtMs) && createdAtMs + STALE_EFFECT_GRACE_MS < effectMountedAtMsRef.current) {
+      return;
+    }
+
+    setActiveEffect(effect);
+    playEffectSfx(effect);
+
+    const effectDuration = prefersReducedMotion ? 1800 : effect.type === "chop-two" ? 3400 : 2600;
+    if (activeEffectTimerRef.current) {
+      window.clearTimeout(activeEffectTimerRef.current);
+    }
+    activeEffectTimerRef.current = window.setTimeout(() => {
+      setActiveEffect(null);
+      activeEffectTimerRef.current = null;
+    }, effectDuration);
+  }, [room, room?.lastEffect?.id, playEffectSfx, prefersReducedMotion]);
 
   useEffect(() => {
     if (room?.settings.turnSeconds === undefined) {
@@ -457,6 +833,34 @@ export function RoomClient({ code }: RoomClientProps) {
             >
               Copy invite link
             </button>
+            <button
+              type="button"
+              onClick={() => void toggleSfx()}
+              disabled={!sfxSupported}
+              aria-pressed={sfxEnabled && sfxUnlocked}
+              className={`rounded-md border px-4 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                sfxEnabled && sfxUnlocked
+                  ? "border-amber-200/35 bg-amber-300/16 text-amber-100 hover:bg-amber-300/22"
+                  : "border-white/15 text-white/80 hover:bg-white/8"
+              }`}
+            >
+              {sfxButtonLabel}
+            </button>
+            {sfxEnabled ? (
+              <label className="flex items-center gap-2 rounded-md border border-white/12 bg-black/15 px-3 py-2 text-sm text-white/65">
+                <span className="sr-only">SFX volume</span>
+                <span aria-hidden="true">Vol</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="0.8"
+                  step="0.02"
+                  value={sfxVolume}
+                  onChange={(event) => handleSfxVolumeChange(Number(event.target.value))}
+                  className="h-1 w-20 accent-amber-200"
+                />
+              </label>
+            ) : null}
             {viewerHasSeat && notificationPermission === "default" ? (
               <button
                 type="button"
@@ -522,7 +926,11 @@ export function RoomClient({ code }: RoomClientProps) {
                         height={144}
                         unoptimized
                         className={`table-play-card h-24 w-[68px] object-cover shadow-2xl sm:h-36 sm:w-[6.4rem] ${
-                          activeEffect?.type === "chop-two" ? "chop-shake" : ""
+                          activeEffect?.type === "chop-two"
+                            ? "chop-shake table-special-card-chop"
+                            : activeEffect?.type === "play-two"
+                              ? "table-special-card-two"
+                              : ""
                         }`}
                         style={{ animationDelay: `${index * 80}ms`, borderRadius: 4 }}
                       />
@@ -536,9 +944,18 @@ export function RoomClient({ code }: RoomClientProps) {
               </div>
 
               {activeEffect ? (
+                <div className={`special-move-field ${activeEffect.type === "chop-two" ? "special-move-field-chop" : "special-move-field-two"}`} aria-hidden="true">
+                  <div className="special-shockwave special-shockwave-a" />
+                  <div className="special-shockwave special-shockwave-b" />
+                  <div className="special-speed-lines" />
+                </div>
+              ) : null}
+
+              {activeEffect ? (
                 <div className={`effect-banner ${activeEffect.type === "chop-two" ? "effect-banner-chop" : "effect-banner-two"}`}>
                   <div className="effect-banner-noise" />
                   <div className="relative z-10 flex flex-col items-center gap-2 px-6 py-5 text-center text-white">
+                    <div className="text-xs font-black uppercase text-white/75">{effectKicker(activeEffect)}</div>
                     <div className="text-4xl sm:text-5xl">{effectEmoji(activeEffect)}</div>
                     <div className="text-xl font-black tracking-[0.18em] sm:text-3xl">{effectTitle(activeEffect)}</div>
                     <div className="text-sm uppercase tracking-[0.25em] text-white/75">{activeEffect.actorName}</div>
